@@ -1,5 +1,7 @@
 from nfl_db.models import nflTeam, nflMatch, player, playerMatchUsage
 from django.db import transaction
+from django.utils import timezone
+from datetime import timedelta
 from decimal import Decimal
 import csv, io, requests
 
@@ -100,6 +102,19 @@ def snapPct(value):
     if value in (None, '', 'NA'):
         return None
     return Decimal(str(round(float(value) * 100, 1)))
+
+
+def recentGamesMissingSnapCounts(lookbackDays = 7):
+    # Games from the past week with no snap counts stored yet. nflverse publishes a
+    # game's snaps the morning after it is played, so a daily run only has work to do
+    # on the days after a game day. Games kicked off in the last few hours are left
+    # out, as they can't be in the file yet. Whatever the reason a pull runs, it
+    # takes the whole season's file, so older gaps fill in along with these.
+    now = timezone.now()
+    return nflMatch.objects.filter(
+        datePlayed__gte = now - timedelta(days = lookbackDays),
+        datePlayed__lt = now - timedelta(hours = 6)
+    ).exclude(id__in = playerMatchUsage.objects.values('nflMatch'))
 
 
 def pullSnapCounts(seasonYear):

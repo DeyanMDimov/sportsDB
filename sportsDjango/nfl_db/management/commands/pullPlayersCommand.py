@@ -5,10 +5,15 @@ from django.core.management.base import BaseCommand, CommandError
 class Command(BaseCommand):
     help = "Pulls every team's current roster from ESPN, moving players to the team they are on now."
 
-    def add_argument(self, parser):
-        pass
-        
+    def add_arguments(self, parser):
+        parser.add_argument('--now', action = 'store_true',
+                            help = 'Pull right away instead of only on game days')
+
     def handle(self, *args, **options):
+        if not options['now'] and not crudLogic.isGameDay():
+            print("Not a game day, so the rosters were not pulled.")
+            return
+
         try:
             # This used to send ?teamName=ALL to the players page, which has no
             # branch for it, so it never pulled anything.

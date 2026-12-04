@@ -3658,8 +3658,19 @@ def scheduledScorePull():
         print("Today is " + thisDay.strftime('%A') + " " + str(thisDay.date()) + " and we did not check for games.")
         return
 
+def isGameDay(day = None):
+    # Whether a stored match kicks off on this date in Central time, so a Thursday
+    # night game at 00:15 UTC Friday counts for Thursday. The scheduled pulls run once
+    # a day and use this to return early when there is nothing to do.
+    central_zone = ZoneInfo('America/Chicago')
+    if day == None:
+        day = datetime.now(central_zone).date()
+    dayStart = datetime.combine(day, time(0, 0), tzinfo = central_zone)
+    return nflMatch.objects.filter(datePlayed__gte = dayStart, datePlayed__lt = dayStart + timedelta(days = 1)).exists()
+
+
 def scheduledInjuryPull(force = False):
-    # force skips the time-of-day check (the season check still applies).
+    # force skips the time-of-day and game-day checks (the season check still applies).
     thisDayUTC = datetime.now()
     
     if thisDayUTC.month >= 8 or thisDayUTC.month <= 2:
@@ -3669,6 +3680,10 @@ def scheduledInjuryPull(force = False):
         thisDayUTC = thisDayUTC.replace(tzinfo = utc_zone)
 
         thisDay = thisDayUTC.astimezone(central_zone)
+
+        if not force and not isGameDay(thisDay.date()):
+            print("Today is " + thisDay.strftime('%A') + " " + str(thisDay.date()) + ", not a game day, so the injuries were not pulled.")
+            return
 
         if force or (thisDay.weekday() == 6 and (thisDay.hour == 12 or thisDay.hour == 15 or thisDay.hour == 19)) or thisDayUTC.hour == 16:
             activeTeams = nflTeam.objects.all()
