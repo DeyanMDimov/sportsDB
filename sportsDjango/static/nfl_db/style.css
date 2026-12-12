@@ -1287,6 +1287,23 @@ table thead tr th:first-child {
   border-bottom: 1px solid #555;
 }
 
+/* Weekly Summary: hovering Book Line / Book O/U shows where the line has been,
+   in the Matchup page's hover popup (.matchupHoverPopup). */
+#modelSummary .lineHistoryCell {
+  cursor: help;
+  text-decoration: underline dotted #888;
+  text-underline-offset: 3px;
+}
+.matchupHoverTable .lineMoved {
+  color: #fbbf24;
+  font-weight: bold;
+}
+.lineHistoryNote {
+  margin-top: 4px;
+  color: #aaa;
+  font-size: 9pt;
+}
+
 /* Every section's title toggles its table, and its chevron turns to point
    right while collapsed. */
 .matchupSectionTitle[data-bs-toggle="collapse"] {

@@ -178,6 +178,85 @@ def extractOddsFromItems(oddsData):
             odds['awayML'] = item['awayTeamOdds']['moneyLine']
     return odds
 
+def parseBookLine(value, isTotal):
+    """A spread or total from ESPN's open/close odds ('-3.5', '+7', 'PK', '47.5') as a
+    float, or None when it isn't one. In 2022-23 ESPN BET's 'close' fields hold the
+    odds ('-115') instead of the line, so anything that can't be a line is dropped."""
+    if value is None:
+        return None
+    text = str(value).strip().upper()
+    if not isTotal and text in ('PK', 'PICK', 'EVEN'):
+        return 0.0
+    try:
+        number = float(text)
+    except ValueError:
+        return None
+    if number * 2 != round(number * 2):
+        return None
+    if isTotal:
+        return number if 20 <= number <= 90 else None
+    return number if abs(number) <= 30 else None
+
+def extractOpenCloseFromItems(oddsData):
+    """The opening and closing home spread and total from ESPN's odds response, as
+    {'open': {'spread', 'total', 'sportsbook'} or None, 'close': ... or None}. Taken
+    from the first sportsbook that has them, leaving out live-odds books. ESPN only
+    has these from 2024 on."""
+    items = oddsData.get('items', []) if oddsData else []
+    found = {'open': None, 'close': None}
+    for kind in found:
+        for item in items:
+            sportsbook = (item.get('provider') or {}).get('name') or ''
+            if 'live' in sportsbook.lower():
+                continue
+            homeSpread = (((item.get('homeTeamOdds') or {}).get(kind) or {}).get('pointSpread') or {}).get('american')
+            spread = parseBookLine(homeSpread, False)
+            if spread is None:
+                awaySpread = parseBookLine((((item.get('awayTeamOdds') or {}).get(kind) or {}).get('pointSpread') or {}).get('american'), False)
+                spread = -awaySpread if awaySpread is not None else None
+            total = parseBookLine(((item.get(kind) or {}).get('total') or {}).get('american'), True)
+            if spread is not None or total is not None:
+                found[kind] = {'spread': spread, 'total': total, 'sportsbook': sportsbook}
+                break
+    return found
+
+def recordLineSnapshots(matchData, oddsData, kickoffText):
+    """Keep where the match's line has been (models.nflMatchLineSnapshot): the opening
+    line, the line at this pull if the game hasn't kicked off, and the closing line
+    once it has. Called by every game pull; never stops one."""
+    if not oddsData or not oddsData.get('items'):
+        return
+    try:
+        now = djangoTimezone.now()
+        kickoff = datetime.fromisoformat(kickoffText.replace('Z', '+00:00'))
+        if kickoff.tzinfo is None:
+            kickoff = kickoff.replace(tzinfo = timezone.utc)
+        openClose = extractOpenCloseFromItems(oddsData)
+
+        if openClose['open'] is not None:
+            # recordedAt stays the first time the opening line was seen.
+            openSnapshot, created = models.nflMatchLineSnapshot.objects.get_or_create(
+                nflMatch = matchData, kind = 'open',
+                defaults = dict(openClose['open'], recordedAt = now))
+            if not created:
+                for field, value in openClose['open'].items():
+                    setattr(openSnapshot, field, value)
+                openSnapshot.save()
+
+        if now < kickoff:
+            odds = extractOddsFromItems(oddsData)
+            if odds['spread'] is not None or odds['overUnder'] is not None:
+                sportsbook = next(((item.get('provider') or {}).get('name') or '' for item in oddsData['items'] if 'spread' in item), '')
+                models.nflMatchLineSnapshot.objects.create(
+                    nflMatch = matchData, kind = 'pull', recordedAt = now, sportsbook = sportsbook,
+                    spread = odds['spread'], total = odds['overUnder'])
+        elif openClose['close'] is not None:
+            models.nflMatchLineSnapshot.objects.update_or_create(
+                nflMatch = matchData, kind = 'close',
+                defaults = dict(openClose['close'], recordedAt = kickoff))
+    except Exception as e:
+        print("Couldn't record the line history for match " + str(matchData.espnId) + ": " + repr(e))
+
 def createOrUpdateFinishedNflMatch(nflMatchObject, gameData, gameCompleted, gameOvertime, homeTeamScore, homeTeamStats, awayTeamScore, awayTeamStats, oddsData, playsData, drivesData, weekOfSeason, seasonYear):
     
     exceptionThrown = False
@@ -272,6 +351,7 @@ def createOrUpdateFinishedNflMatch(nflMatchObject, gameData, gameCompleted, game
     exceptions.extend(storeDrives(drivesData, matchData))
 
     matchData.save()
+    recordLineSnapshots(matchData, oddsData, gameData['date'])
 
     # Raised after the save so the match is stored either way; processGameData
     # reports it and carries on with the team performances.
@@ -344,6 +424,7 @@ def createOrUpdateScheduledNflMatch(nflMatchObject, gameData, oddsData, weekOfSe
                     print("No " + name + " odds found for " + homeTeamAbrv + " vs. " + awayTeamAbrv)
 
         matchData.save()
+        recordLineSnapshots(matchData, oddsData, gameData['date'])
     else:
         matchData = nflMatchObject
         if oddsData and oddsData.get('items'):
@@ -362,6 +443,7 @@ def createOrUpdateScheduledNflMatch(nflMatchObject, gameData, oddsData, weekOfSe
 
 
             matchData.save()   
+            recordLineSnapshots(matchData, oddsData, gameData['date'])
 
     return matchData
 

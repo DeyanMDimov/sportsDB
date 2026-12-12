@@ -654,6 +654,37 @@ class nflMatchOdds(models.Model):
     homeTeamMoneyLine                   = models.SmallIntegerField(null = True, blank = True)
     awayTeamMoneyLine                   = models.SmallIntegerField(null = True, blank = True)
 
+class nflMatchLineSnapshot(models.Model):
+    # Where a match's spread and total stood at one point, for the line movement shown
+    # on the Weekly Summary page (see crudLogic.recordLineSnapshots). nflMatch only
+    # holds the latest line, which each pull overwrites.
+    #   open:  the sportsbook's opening line, from ESPN. One per match.
+    #   pull:  the line when a game pull fetched it, before kickoff. One per pull.
+    #   close: the line at kickoff, from ESPN. One per match.
+    # ESPN only has opening and closing lines from 2024 on.
+    KIND_CHOICES = (
+        ("open", "Open"),
+        ("pull", "Pull"),
+        ("close", "Close"),
+    )
+    nflMatch    = models.ForeignKey(nflMatch, on_delete = models.CASCADE, related_name = "lineSnapshots")
+    kind        = models.CharField(max_length = 5, choices = KIND_CHOICES)
+    # The home team's spread, like nflMatch.matchLineHomeTeam.
+    spread      = models.DecimalField(max_digits = 5, decimal_places = 1, null = True, blank = True)
+    total       = models.DecimalField(max_digits = 5, decimal_places = 1, null = True, blank = True)
+    sportsbook  = models.CharField(max_length = 60, blank = True, default = "")
+    # When we recorded it. ESPN doesn't say when a line opened, so for an open row
+    # this is the first pull that saw it.
+    recordedAt  = models.DateTimeField()
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields = ['nflMatch', 'kind'], condition = ~models.Q(kind = 'pull'), name = 'unique_open_close_line_snapshot')
+        ]
+        indexes = [
+            models.Index(fields = ['nflMatch', 'recordedAt'], name = 'line_snapshot_match_idx'),
+        ]
+
 class playerPropLine(models.Model):
     # A sportsbook's main over/under line on one player stat for one match, from the
     # prop bets in ESPN's odds feed (see propLines.py). One row per player, match,

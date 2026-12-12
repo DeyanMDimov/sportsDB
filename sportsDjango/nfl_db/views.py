@@ -738,7 +738,11 @@ def loadModel(request, target):
             if selectedModel == "v3":
                 businessLogic.addV3RatingDetails(gamesInWeek, modelResults)
 
+            # Where each game's book line has been, for the hover on Book Line / Book O/U.
+            lineHistories = businessLogic.lineHistoryByMatch(gamesInWeek)
+
             for match, individualModelResult in zip(gamesInWeek, modelResults):
+                individualModelResult.lineHistory = lineHistories.get(match.id)
                 if match.completed:
                     anyGamesCompleted = True
 

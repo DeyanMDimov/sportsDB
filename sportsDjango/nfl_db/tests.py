@@ -1316,3 +1316,79 @@ class StatSplitRepairTests(StatSplitTestCase):
         crudLogic.runPlayerDataCleanup(applyChanges = True)
         self.assertTrue(passerStatSplit.objects.get(play = self.catch).passingTdScored)
         self.assertTrue(receiverStatSplit.objects.get(play = self.catch).receivingTdScored)
+
+
+from nfl_db.models import nflMatchLineSnapshot
+
+
+def oddsItem(providerName, spread, total, openSpread = None, openTotal = None, closeSpread = None, closeTotal = None):
+    # One sportsbook in ESPN's odds response, shaped like the 2024-on feed.
+    def side(value):
+        return {'pointSpread': {'american': value}} if value is not None else {}
+    return {
+        'provider': {'id': 1, 'name': providerName},
+        'spread': spread, 'overUnder': total,
+        'homeTeamOdds': {'open': side(openSpread), 'close': side(closeSpread)},
+        'awayTeamOdds': {},
+        'open': {'total': {'american': openTotal}} if openTotal is not None else {},
+        'close': {'total': {'american': closeTotal}} if closeTotal is not None else {},
+    }
+
+
+class LineHistoryTests(TestCase):
+    def setUp(self):
+        self.match = nflMatch.objects.create(espnId = 9001, yearOfSeason = 2026, weekOfSeason = 15, homeTeamEspnId = 1, awayTeamEspnId = 2)
+        self.kickoff = "2026-12-14T18:00Z"
+
+    def record(self, oddsData, now):
+        with mock.patch.object(crudLogic.djangoTimezone, 'now', return_value = now):
+            crudLogic.recordLineSnapshots(self.match, oddsData, self.kickoff)
+
+    def test_book_lines_that_cannot_be_lines_are_dropped(self):
+        self.assertEqual(crudLogic.parseBookLine('-3.5', False), -3.5)
+        self.assertEqual(crudLogic.parseBookLine('+7', False), 7.0)
+        self.assertEqual(crudLogic.parseBookLine('PK', False), 0.0)
+        self.assertEqual(crudLogic.parseBookLine('47.5', True), 47.5)
+        # 2022-23 ESPN BET 'close' fields hold the odds, not the line.
+        self.assertIsNone(crudLogic.parseBookLine('-115', False))
+        self.assertIsNone(crudLogic.parseBookLine('-110', True))
+        self.assertIsNone(crudLogic.parseBookLine('10/11', False))
+
+    def test_open_and_close_skip_live_odds(self):
+        found = crudLogic.extractOpenCloseFromItems({'items': [
+            oddsItem('ESPN Bet - Live Odds', -10.5, 60.5, '-9.5', '55.5'),
+            oddsItem('ESPN BET', -8.5, 43.5, '-6.5', '45.5', '-8.5', '43.5'),
+        ]})
+        self.assertEqual(found['open'], {'spread': -6.5, 'total': 45.5, 'sportsbook': 'ESPN BET'})
+        self.assertEqual(found['close'], {'spread': -8.5, 'total': 43.5, 'sportsbook': 'ESPN BET'})
+
+    def test_pulls_before_kickoff_then_the_close(self):
+        early = datetime(2026, 12, 9, 15, 0, tzinfo = timezone.utc)
+        self.record({'items': [oddsItem('DraftKings', -3.0, 44.5, '-2.5', '45.5')]}, early)
+        self.record({'items': [oddsItem('DraftKings', -3.0, 44.5, '-2.5', '45.5')]}, datetime(2026, 12, 11, 15, 0, tzinfo = timezone.utc))
+        self.record({'items': [oddsItem('DraftKings', -4.0, 44.5, '-2.5', '45.5')]}, datetime(2026, 12, 13, 15, 0, tzinfo = timezone.utc))
+        # The game pull after the game: no pull row, but the close.
+        self.record({'items': [oddsItem('DraftKings', -4.5, 43.5, '-2.5', '45.5', '-4.5', '43.5')]}, datetime(2026, 12, 15, 9, 0, tzinfo = timezone.utc))
+
+        self.assertEqual(nflMatchLineSnapshot.objects.filter(kind = 'pull').count(), 3)
+        opening = nflMatchLineSnapshot.objects.get(kind = 'open')
+        self.assertEqual((opening.spread, opening.total, opening.recordedAt), (Decimal('-2.5'), Decimal('45.5'), early))
+        closing = nflMatchLineSnapshot.objects.get(kind = 'close')
+        self.assertEqual((closing.spread, closing.total), (Decimal('-4.5'), Decimal('43.5')))
+
+        history = businessLogic.lineHistoryByMatch([self.match])[self.match.id]
+        self.assertEqual(history['sportsbook'], 'DraftKings')
+        self.assertEqual(history['lastPulled'], datetime(2026, 12, 13, 15, 0, tzinfo = timezone.utc))
+        # The Friday pull found the line unchanged, so it's left out.
+        self.assertEqual([(row['kind'], row['spread'], row['total'], row['spreadMoved'], row['totalMoved']) for row in history['rows']], [
+            ('open', '-2.5', '45.5', False, False),
+            ('pull', '-3', '44.5', True, True),
+            ('pull', '-4', '44.5', True, False),
+            ('close', '-4.5', '43.5', True, True),
+        ])
+
+    def test_no_odds_records_nothing(self):
+        self.record(None, datetime(2026, 12, 9, 15, 0, tzinfo = timezone.utc))
+        self.record({'items': []}, datetime(2026, 12, 9, 15, 0, tzinfo = timezone.utc))
+        self.assertFalse(nflMatchLineSnapshot.objects.exists())
+        self.assertEqual(businessLogic.lineHistoryByMatch([self.match]), {})

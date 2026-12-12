@@ -1683,6 +1683,50 @@ def getModelResultsForMatches(matches, selectedModel, movingAverageWeeks = 0):
 
     return modelResults
 
+def formatBookSpread(spread):
+    if spread is None:
+        return ""
+    return "PK" if spread == 0 else "{:+g}".format(float(spread))
+
+def formatBookTotal(total):
+    return "" if total is None else "{:g}".format(float(total))
+
+def lineHistoryByMatch(matches):
+    """For the Weekly Summary's hover on the book line: {match id: {'sportsbook',
+    'rows', 'lastPulled'}} for each match with any recorded line (nflMatchLineSnapshot).
+    Rows run open, then each pull that moved the line, then close; each has a 'label',
+    the home 'spread' and 'total' as text, and whether each moved from the row before.
+    Pulls that found the line unchanged are left out, and 'lastPulled' is the latest pull."""
+    kindOrder = {'open': 0, 'pull': 1, 'close': 2}
+    snapshotsByMatch = {}
+    for snapshot in models.nflMatchLineSnapshot.objects.filter(nflMatch__in = matches):
+        snapshotsByMatch.setdefault(snapshot.nflMatch_id, []).append(snapshot)
+
+    histories = {}
+    for matchId, snapshots in snapshotsByMatch.items():
+        snapshots.sort(key = lambda s: (kindOrder[s.kind], s.recordedAt))
+        rows = []
+        lastPulled = None
+        previous = None
+        for snapshot in snapshots:
+            if snapshot.kind == 'pull':
+                lastPulled = snapshot.recordedAt
+                if previous is not None and (snapshot.spread, snapshot.total) == (previous.spread, previous.total):
+                    continue
+            rows.append({
+                'kind': snapshot.kind,
+                'label': snapshot.get_kind_display() if snapshot.kind != 'pull' else None,
+                'recordedAt': snapshot.recordedAt,
+                'spread': formatBookSpread(snapshot.spread),
+                'total': formatBookTotal(snapshot.total),
+                'spreadMoved': previous is not None and snapshot.spread is not None and snapshot.spread != previous.spread,
+                'totalMoved': previous is not None and snapshot.total is not None and snapshot.total != previous.total,
+            })
+            previous = snapshot
+        sportsbook = next((s.sportsbook for s in snapshots if s.sportsbook), "")
+        histories[matchId] = {'sportsbook': sportsbook, 'rows': rows, 'lastPulled': lastPulled}
+    return histories
+
 def invalidateModelResults(yearOfSeason, weekOfSeason):
     """Drop stored results that may have used data from this week: later weeks of the
     same season, and all of the next season (early weeks, moving averages and V3's

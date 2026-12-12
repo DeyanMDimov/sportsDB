@@ -213,7 +213,7 @@
                                     {% endif %}
                                 </td>
                                 <td>{{ result.calculatedTotal }}</td>
-                                <td>{{ result.bookProvidedTotal }}</td>
+                                <td{% if result.lineHistory %} class="lineHistoryCell"{% endif %}>{{ result.bookProvidedTotal }}{% if result.lineHistory %}{% include 'nfl/lineHistoryPopup.html' with history=result.lineHistory homeTeam=result.team1Name %}{% endif %}</td>
                                 <td>
                                     {% if result.gameCompleted %}
                                     <span class="{% if result.bookProvidedTotal %}{% if result.actualTotal > result.bookProvidedTotal %}actualTotalOver{% elif result.actualTotal < result.bookProvidedTotal %}actualTotalUnder{% endif %}{% endif %}">{{ result.actualTotal }}</span>
@@ -223,10 +223,10 @@
                                     {{ result.team1Name }} 
                                         {% if result.calculatedSpread > 0 %}
                                         +{% endif %}{{ result.calculatedSpread }}</td>
-                                <td class="modelSummaryLine">
+                                <td class="modelSummaryLine{% if result.lineHistory %} lineHistoryCell{% endif %}">
                                     {{ result.team1Name }} 
                                         {% if result.bookProvidedSpread > 0 %}
-                                        +{% endif %}{{ result.bookProvidedSpread }}</td>
+                                        +{% endif %}{{ result.bookProvidedSpread }}{% if result.lineHistory %}{% include 'nfl/lineHistoryPopup.html' with history=result.lineHistory homeTeam=result.team1Name %}{% endif %}</td>
                                 <td class="modelSummaryLine">
                                     {% if result.gameCompleted%}
                                     {{ result.team1Name }} 
@@ -663,7 +663,54 @@
                 </table>
             </div>
             {% endif %}
+            <div id="lineHistoryPopup" class="matchupHoverPopup" hidden></div>
             <script>
+                (function() {
+                    // Hovering Book Line or Book O/U shows where the line has been, from
+                    // the <template> the cell carries, just under the cell.
+                    const table = document.querySelector('table#modelSummary');
+                    const popup = document.getElementById('lineHistoryPopup');
+                    if (!table || !popup) {
+                        return;
+                    }
+                    let hoveredCell = null;
+
+                    table.addEventListener('mouseover', function(e) {
+                        const cell = e.target.closest('.lineHistoryCell');
+                        if (cell === hoveredCell) {
+                            return;
+                        }
+                        hoveredCell = cell;
+                        if (!cell) {
+                            popup.hidden = true;
+                            return;
+                        }
+                        popup.innerHTML = cell.querySelector('template.lineHistoryContent').innerHTML;
+                        popup.hidden = false;
+
+                        // Below the cell, flipping above it or back inside the window near the edges.
+                        const cellBox = cell.getBoundingClientRect();
+                        let left = cellBox.left;
+                        let top = cellBox.bottom + 4;
+                        if (left + popup.offsetWidth > window.innerWidth) {
+                            left = Math.max(0, window.innerWidth - popup.offsetWidth - 4);
+                        }
+                        if (top + popup.offsetHeight > window.innerHeight) {
+                            top = Math.max(0, cellBox.top - popup.offsetHeight - 4);
+                        }
+                        popup.style.left = left + 'px';
+                        popup.style.top = top + 'px';
+                    });
+                    table.addEventListener('mouseleave', function() {
+                        hoveredCell = null;
+                        popup.hidden = true;
+                    });
+                    window.addEventListener('scroll', function() {
+                        hoveredCell = null;
+                        popup.hidden = true;
+                    }, true);
+                })();
+
                     $('form').on("change", "#model", function(){
     
                         if ($('#model')[0].value == "v1.5")
