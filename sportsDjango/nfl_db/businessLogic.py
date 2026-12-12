@@ -2,7 +2,7 @@ from nfl_db import models
 from nfl_db import bettingModelV3
 from nfl_db.models import nflMatch, teamMatchPerformance, nflTeam, driveOfPlay, bettingModelResult, player
 from django.db.models import Q
-from datetime import datetime
+from datetime import datetime, timedelta
 import json
 
 
@@ -1691,12 +1691,20 @@ def formatBookSpread(spread):
 def formatBookTotal(total):
     return "" if total is None else "{:g}".format(float(total))
 
+def roundToHalfHour(moment):
+    """The nearest :00 or :30, for the pull times in the line history."""
+    if moment is None:
+        return None
+    floored = moment.replace(minute = 0, second = 0, microsecond = 0) + timedelta(minutes = 30 * (moment.minute // 30))
+    return floored + timedelta(minutes = 30) if moment - floored >= timedelta(minutes = 15) else floored
+
 def lineHistoryByMatch(matches):
     """For the Weekly Summary's hover on the book line: {match id: {'sportsbook',
     'rows', 'lastPulled'}} for each match with any recorded line (nflMatchLineSnapshot).
     Rows run open, then each pull that moved the line, then close; each has a 'label',
     the home 'spread' and 'total' as text, and whether each moved from the row before.
-    Pulls that found the line unchanged are left out, and 'lastPulled' is the latest pull."""
+    Pulls that found the line unchanged are left out, and 'lastPulled' is the latest pull.
+    Pull times are rounded to the nearest half hour."""
     kindOrder = {'open': 0, 'pull': 1, 'close': 2}
     snapshotsByMatch = {}
     for snapshot in models.nflMatchLineSnapshot.objects.filter(nflMatch__in = matches):
@@ -1716,7 +1724,7 @@ def lineHistoryByMatch(matches):
             rows.append({
                 'kind': snapshot.kind,
                 'label': snapshot.get_kind_display() if snapshot.kind != 'pull' else None,
-                'recordedAt': snapshot.recordedAt,
+                'recordedAt': roundToHalfHour(snapshot.recordedAt) if snapshot.kind == 'pull' else snapshot.recordedAt,
                 'spread': formatBookSpread(snapshot.spread),
                 'total': formatBookTotal(snapshot.total),
                 'spreadMoved': previous is not None and snapshot.spread is not None and snapshot.spread != previous.spread,
@@ -1724,7 +1732,7 @@ def lineHistoryByMatch(matches):
             })
             previous = snapshot
         sportsbook = next((s.sportsbook for s in snapshots if s.sportsbook), "")
-        histories[matchId] = {'sportsbook': sportsbook, 'rows': rows, 'lastPulled': lastPulled}
+        histories[matchId] = {'sportsbook': sportsbook, 'rows': rows, 'lastPulled': roundToHalfHour(lastPulled)}
     return histories
 
 def invalidateModelResults(yearOfSeason, weekOfSeason):

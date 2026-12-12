@@ -1366,7 +1366,7 @@ class LineHistoryTests(TestCase):
         early = datetime(2026, 12, 9, 15, 0, tzinfo = timezone.utc)
         self.record({'items': [oddsItem('DraftKings', -3.0, 44.5, '-2.5', '45.5')]}, early)
         self.record({'items': [oddsItem('DraftKings', -3.0, 44.5, '-2.5', '45.5')]}, datetime(2026, 12, 11, 15, 0, tzinfo = timezone.utc))
-        self.record({'items': [oddsItem('DraftKings', -4.0, 44.5, '-2.5', '45.5')]}, datetime(2026, 12, 13, 15, 0, tzinfo = timezone.utc))
+        self.record({'items': [oddsItem('DraftKings', -4.0, 44.5, '-2.5', '45.5')]}, datetime(2026, 12, 13, 15, 44, 10, tzinfo = timezone.utc))
         # The game pull after the game: no pull row, but the close.
         self.record({'items': [oddsItem('DraftKings', -4.5, 43.5, '-2.5', '45.5', '-4.5', '43.5')]}, datetime(2026, 12, 15, 9, 0, tzinfo = timezone.utc))
 
@@ -1378,7 +1378,9 @@ class LineHistoryTests(TestCase):
 
         history = businessLogic.lineHistoryByMatch([self.match])[self.match.id]
         self.assertEqual(history['sportsbook'], 'DraftKings')
-        self.assertEqual(history['lastPulled'], datetime(2026, 12, 13, 15, 0, tzinfo = timezone.utc))
+        # Shown to the nearest half hour.
+        self.assertEqual(history['lastPulled'], datetime(2026, 12, 13, 15, 30, tzinfo = timezone.utc))
+        self.assertEqual(history['rows'][2]['recordedAt'], datetime(2026, 12, 13, 15, 30, tzinfo = timezone.utc))
         # The Friday pull found the line unchanged, so it's left out.
         self.assertEqual([(row['kind'], row['spread'], row['total'], row['spreadMoved'], row['totalMoved']) for row in history['rows']], [
             ('open', '-2.5', '45.5', False, False),
@@ -1392,3 +1394,12 @@ class LineHistoryTests(TestCase):
         self.record({'items': []}, datetime(2026, 12, 9, 15, 0, tzinfo = timezone.utc))
         self.assertFalse(nflMatchLineSnapshot.objects.exists())
         self.assertEqual(businessLogic.lineHistoryByMatch([self.match]), {})
+
+    def test_half_hour_rounding(self):
+        def at(hour, minute, second = 0):
+            return datetime(2026, 12, 13, hour, minute, second, tzinfo = timezone.utc)
+        self.assertEqual(businessLogic.roundToHalfHour(at(15, 14, 59)), at(15, 0))
+        self.assertEqual(businessLogic.roundToHalfHour(at(15, 15)), at(15, 30))
+        self.assertEqual(businessLogic.roundToHalfHour(at(15, 44, 59)), at(15, 30))
+        self.assertEqual(businessLogic.roundToHalfHour(at(15, 45)), at(16, 0))
+        self.assertEqual(businessLogic.roundToHalfHour(datetime(2026, 12, 13, 23, 50, tzinfo = timezone.utc)), datetime(2026, 12, 14, 0, 0, tzinfo = timezone.utc))
