@@ -1419,6 +1419,7 @@ class ReceivingYardsChartTests(SimpleTestCase):
                 ("Star End", 3, [80, 70, None]), ("Tackle Eligible", 6, [0, 5, None]),
             ]),
         }
+        self.rushingRows = []
 
     def teamStats(self, games, players):
         weekColumns = [{'week': week, 'opponentAbbreviation': opponent, 'awayGame': away} for week, opponent, away in games]
@@ -1431,7 +1432,8 @@ class ReceivingYardsChartTests(SimpleTestCase):
         return weekColumns, teamRows, {'weekTotals': weekTotals}
 
     def charts(self, *args, **kwargs):
-        with mock.patch.object(crudLogic, 'getTeamStatByWeek', side_effect = lambda team, *rest: self.stats[team.abbreviation]), \
+        with mock.patch.object(crudLogic, 'getTeamStatByWeek', side_effect = lambda team, seasonYear, statKey, *rest:
+                (None, self.rushingRows, None) if statKey == "rushingYards" else self.stats[team.abbreviation]), \
              mock.patch.object(crudLogic.nflTeam.objects, 'all', return_value = [self.home, self.away]):
             return crudLogic.getReceivingYardsCharts(self.home, 2026, *args, **kwargs)
 
@@ -1443,6 +1445,20 @@ class ReceivingYardsChartTests(SimpleTestCase):
             self.assertEqual([(spoke['role'], spoke['name']) for spoke in chart['spokes']], [
                 ("WR1", "Top Wideout"), ("WR2", "Second Wideout"), ("TE1", None), ("RB1", "Lead Back"), ("RB2", None), ("WR", "Third Wideout")])
         self.assertEqual(charts[1]['spokes'][3]['note'], "Out")
+
+    def test_running_backs_rank_by_rushing_and_receiving_yards(self):
+        # Lead Back (id 3) has all the catches, but the other two run far more.
+        self.rushingRows = [
+            {'player': player(id = 10, name = "Workhorse", playerPosition = 4), 'seasonTotal': 900,
+                'weekCells': [{'state': 'value', 'value': 90}, {'state': 'out', 'label': "Out"}, {'state': 'unknown'}]},
+            {'player': player(id = 11, name = "Scrambler", playerPosition = 1), 'seasonTotal': 500, 'weekCells': [{'state': 'unknown'}] * 3},
+            {'player': player(id = 3, name = "Lead Back", playerPosition = 4), 'seasonTotal': 5, 'weekCells': [{'state': 'unknown'}] * 3},
+        ]
+        charts = self.charts(1, 2)
+        for chart in charts:
+            self.assertEqual([(spoke['role'], spoke['name']) for spoke in chart['spokes'][3:5]], [("RB1", "Workhorse"), ("RB2", "Lead Back")])
+        # His rushing yards don't leak into the chart.
+        self.assertEqual([(chart['spokes'][3]['yards'], chart['spokes'][3]['note']) for chart in charts], [(0, None), (0, "Out")])
 
     def test_players_without_yards_in_the_period_are_left_off(self):
         self.assertNotIn("Third Wideout", [spoke['name'] for spoke in self.charts(1, 1)[0]['spokes']])

@@ -2456,13 +2456,28 @@ def getTeamStatByWeek(team, seasonYear, statKey, throughWeek = None):
 RECEIVING_CHART_ROLES = [(2, "WR", 2), (3, "TE", 1), (4, "RB", 2)]
 
 
-def receivingChartRoles(teamRows):
-    # {role: teamRow} for WR1, WR2, TE1, RB1 and RB2, in that order. teamRows comes
-    # from getTeamStatByWeek, most season receiving yards first, so WR1 is the wide
-    # receiver with the most of them. None where a team has nobody for a role.
+def receivingChartRoles(teamRows, rushingRows):
+    # {role: teamRow} for WR1, WR2, TE1, RB1 and RB2, in that order, from
+    # getTeamStatByWeek's receiving and rushing yards. Wide receivers and tight ends
+    # rank by season receiving yards; running backs by rushing and receiving yards
+    # together, or a third-down back would come out as RB1 ahead of the starter.
+    # None where a team has nobody for a role.
+    rushingTotals = {teamRow['player'].id: teamRow['seasonTotal'] for teamRow in rushingRows}
+    receiverIds = {teamRow['player'].id for teamRow in teamRows}
+    # A back without a catch all season still holds his role, at no receiving yards.
+    # His rushing row says which weeks he was out.
+    catchlessBacks = [{
+        'player': teamRow['player'],
+        'seasonTotal': 0,
+        'weekCells': [{'state': 'value', 'value': 0} if weekCell['state'] == 'value' else weekCell for weekCell in teamRow['weekCells']],
+    } for teamRow in rushingRows if teamRow['player'].playerPosition == 4 and teamRow['player'].id not in receiverIds]
+
     rolePlayers = {}
     for playerPosition, positionLabel, roleCount in RECEIVING_CHART_ROLES:
         positionRows = [teamRow for teamRow in teamRows if teamRow['player'].playerPosition == playerPosition]
+        if positionLabel == "RB":
+            positionRows += catchlessBacks
+            positionRows.sort(key = lambda teamRow: -(teamRow['seasonTotal'] + rushingTotals.get(teamRow['player'].id, 0)))
         for roleIndex in range(roleCount):
             rolePlayers[positionLabel + str(roleIndex + 1)] = positionRows[roleIndex] if roleIndex < len(positionRows) else None
     return rolePlayers
@@ -2490,17 +2505,18 @@ def getReceivingYardsCharts(team, seasonYear, startWeek, endWeek, allowed = Fals
     # allowed = True: the receivers the team's defense faced. The roles are the
     # opponent's own, followed by its other players with yards in that game.
     #
-    # Roles go by the full season's receiving yards, so they don't change with the
-    # weeks picked.
+    # Roles go by the full season's yards (see receivingChartRoles), so they don't
+    # change with the weeks picked.
     lastWeek = 22
     weekColumns, teamRows, teamTotalRow = getTeamStatByWeek(team, seasonYear, "receivingYards", lastWeek)
     statsByAbbreviation = {team.abbreviation: (weekColumns, teamRows, teamTotalRow)}
+    rolesByAbbreviation = {}
     teamsByAbbreviation = {nflTeamObj.abbreviation: nflTeamObj for nflTeamObj in nflTeam.objects.all()}
 
     periodIndexes = [weekIndex for weekIndex, weekColumn in enumerate(weekColumns) if startWeek <= weekColumn['week'] <= endWeek]
 
     if not allowed:
-        roles = receivingChartRoles(teamRows)
+        roles = receivingChartRoles(teamRows, getTeamStatByWeek(team, seasonYear, "rushingYards", lastWeek)[1])
         rolePlayerIds = {teamRow['player'].id for teamRow in roles.values() if teamRow != None}
         periodYards = {teamRow['player'].id: sum(teamRow['weekCells'][weekIndex].get('value', 0) for weekIndex in periodIndexes) for teamRow in teamRows}
         otherRows = [teamRow for teamRow in teamRows if teamRow['player'].id not in rolePlayerIds and periodYards[teamRow['player'].id] != 0]
@@ -2518,7 +2534,9 @@ def getReceivingYardsCharts(team, seasonYear, startWeek, endWeek, allowed = Fals
                 statsByAbbreviation[opponent.abbreviation] = getTeamStatByWeek(opponent, seasonYear, "receivingYards", lastWeek)
             opponentColumns, chartRows, chartTotals = statsByAbbreviation[opponent.abbreviation]
             chartIndex = [opponentColumn['week'] for opponentColumn in opponentColumns].index(weekColumn['week'])
-            roles = receivingChartRoles(chartRows)
+            if opponent.abbreviation not in rolesByAbbreviation:
+                rolesByAbbreviation[opponent.abbreviation] = receivingChartRoles(chartRows, getTeamStatByWeek(opponent, seasonYear, "rushingYards", lastWeek)[1])
+            roles = rolesByAbbreviation[opponent.abbreviation]
             rolePlayerIds = {teamRow['player'].id for teamRow in roles.values() if teamRow != None}
             otherRows = [teamRow for teamRow in chartRows if teamRow['player'].id not in rolePlayerIds and teamRow['weekCells'][chartIndex].get('value', 0) != 0]
             otherRows.sort(key = lambda teamRow: -teamRow['weekCells'][chartIndex]['value'])
