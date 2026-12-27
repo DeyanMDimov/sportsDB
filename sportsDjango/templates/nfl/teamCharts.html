@@ -76,7 +76,7 @@
         <p class="mb-1"><b>{{ periodTotal }}</b> yards in {{ charts|length }} game{{ charts|length|pluralize }}, <b>{{ periodAverage|floatformat:1 }}</b> per game</p>
         <p class="text-muted">
             {% if chartView == "allowed" %}Each chart shows the opponent's receivers. {% endif %}WR1, WR2, TE1, RB1 and RB2 go by
-            receiving yards over the whole season. Every chart uses the same scale. Weeks with no chart are byes or games without stats yet.
+            receiving yards over the whole season. Each chart is scaled to its top receiver, so compare games by the numbers, not the size of the shape. Weeks with no chart are byes or games without stats yet.
         </p>
         {{ charts|json_script:"radialChartData" }}
         <div class="radialGrid mb-4 {% if chartView == 'allowed' %}radialAllowed{% endif %}" id="radialGrid"></div>
@@ -111,13 +111,16 @@
             const ROLE_COUNT = 5;   // WR1, WR2, TE1, RB1, RB2 come first on every chart
             const LINE_HEIGHT = 15;
 
-            // One scale for every chart, so a bigger shape always means more yards.
-            const mostYards = Math.max.apply(null, charts.flatMap(function (chart) {
-                return chart.spokes.map(function (spoke) { return spoke.yards; });
-            }));
-            const ringStep = [5, 10, 20, 25, 50, 100].find(function (step) { return mostYards / step <= 7; }) || 200;
-            const ringCount = Math.max(1, Math.ceil(mostYards / ringStep));
-            const scaleMax = ringStep * ringCount;
+            // Each chart is scaled to its own top receiver, who reaches the outer ring.
+            // Inside it are rings at round numbers, leaving out one that would crowd the outer ring.
+            function chartRings(chart) {
+                const topYards = Math.max.apply(null, chart.spokes.map(function (spoke) { return spoke.yards; }).concat(1));
+                const step = [5, 10, 20, 25, 50, 100].find(function (size) { return topYards / size <= 6; }) || 200;
+                const rings = [];
+                for (let yards = step; yards <= topYards - step / 2; yards += step) { rings.push(yards); }
+                rings.push(topYards);
+                return rings;
+            }
 
             // The roles keep the same angles on every chart, even where the number
             // of other receivers differs (Yards allowed); the others share the rest.
@@ -210,9 +213,11 @@
                     .filter(function (spoke) { return spoke.name; })
                     .map(function (spoke) { return spoke.role + " " + spoke.name + " " + (spoke.note || spoke.yards); }).join(", "));
 
-                for (let ring = 1; ring <= ringCount; ring++) {
-                    svgElement("circle", {r: RADIUS * ring / ringCount, class: "radialRing"}, svg);
-                }
+                const rings = chartRings(chart);
+                const scaleMax = rings[rings.length - 1];
+                rings.forEach(function (yards) {
+                    svgElement("circle", {r: RADIUS * yards / scaleMax, class: "radialRing"}, svg);
+                });
                 const angles = chart.spokes.map(function (spoke, index) { return spokeAngle(index, chart.spokes.length); });
                 angles.forEach(function (angle) {
                     const end = point(angle, RADIUS);
@@ -226,11 +231,11 @@
 
                 // Yardage for each ring, between the last spoke and WR1, where the shape is usually smallest.
                 const ringLabelAngle = (angles[angles.length - 1] + 2 * Math.PI) / 2;
-                for (let ring = 1; ring <= ringCount; ring++) {
-                    const spot = point(ringLabelAngle, RADIUS * ring / ringCount);
+                rings.forEach(function (yards) {
+                    const spot = point(ringLabelAngle, RADIUS * yards / scaleMax);
                     svgElement("text", {x: spot[0], y: spot[1] + 4, "text-anchor": "middle", class: "radialRingLabel"}, svg)
-                        .textContent = ringStep * ring;
-                }
+                        .textContent = yards;
+                });
 
                 const labels = [];
                 chart.spokes.forEach(function (spoke, index) {
