@@ -1287,6 +1287,44 @@ def fullTeamStats(request):
     else:
         return render(request, 'nfl/teamDetailedStats.html', {"teams": nflTeam.objects.all().order_by('abbreviation'), 'years': yearsOnPage, 'statOptionGroups': statOptionGroups, 'rankingWeekOptions': list(range(1, 19)), 'rankingStartWeek': 1, 'rankingEndWeek': 18})
 
+def teamCharts(request):
+    # Teams -> Charts: a radial chart of receiving yards for each game in the
+    # chosen weeks, either the team's own or what its defense allowed.
+    yearsOnPage = yearsOnPage_Helper()
+    weeksOnPage = weeksOnPage_Helper()
+    weekLabels = {wk: f"Week {wk}" if wk <= 18 else label for wk, label in weeksOnPage}
+    inputReq = request.GET
+    pageDictionary = {
+        'teams': nflTeam.objects.all().order_by('abbreviation'),
+        'years': yearsOnPage, 'weeks': weeksOnPage,
+        'selectedYear': str(yearsOnPage[0]), 'startWeek': 1, 'endWeek': 18, 'chartView': 'gained',
+    }
+    if 'teamName' not in inputReq:
+        return render(request, 'nfl/teamCharts.html', pageDictionary)
+
+    selectedYear = inputReq.get('season', '').strip()
+    if selectedYear not in [str(yr) for yr in yearsOnPage]:
+        selectedYear = str(yearsOnPage[0])
+    startWeek = clampWeek(inputReq.get('startWeek', 1), len(weeksOnPage))
+    endWeek = clampWeek(inputReq.get('endWeek', 18), len(weeksOnPage))
+    if endWeek < startWeek:
+        startWeek, endWeek = endWeek, startWeek
+    chartView = 'allowed' if inputReq.get('chartView') == 'allowed' else 'gained'
+    selectedTeam = nflTeam.objects.filter(abbreviation = inputReq['teamName'].strip()).first()
+    pageDictionary.update({
+        'chartsActive': True, 'selectedYear': selectedYear, 'selectedTeam': selectedTeam,
+        'startWeek': startWeek, 'endWeek': endWeek, 'chartView': chartView,
+        'periodLabel': weekLabels[startWeek] if startWeek == endWeek else f"{weekLabels[startWeek]} to {weekLabels[endWeek]}",
+    })
+    if selectedTeam != None:
+        charts = crudLogic.getReceivingYardsCharts(selectedTeam, selectedYear, startWeek, endWeek, allowed = chartView == 'allowed')
+        for chart in charts:
+            chart['title'] = weekLabels[chart['week']] + " " + chart['opponent']
+        pageDictionary['charts'] = charts
+        pageDictionary['periodTotal'] = sum(chart['total'] for chart in charts)
+        pageDictionary['periodAverage'] = pageDictionary['periodTotal'] / len(charts) if charts else None
+    return render(request, 'nfl/teamCharts.html', pageDictionary)
+
 def viewIndividualStat(request):
     pass
 

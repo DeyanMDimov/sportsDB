@@ -1463,3 +1463,80 @@ table thead tr th:first-child {
   color: #86efac;
   font-weight: 600;
 }
+
+/* Teams -> Charts: a radial chart of receiving yards per game. */
+.radialGrid {
+  --radial-series: #338ced;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 440px), 1fr));
+  gap: 16px;
+}
+.radialGrid.radialAllowed {
+  --radial-series: #e76624;
+}
+.radialCard {
+  max-width: 720px;
+  padding: 12px 16px;
+  background-color: #181b21;
+  border: 1px solid #2f3440;
+  border-radius: 10px;
+}
+.radialCardHead {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+}
+.radialCardHead h4 {
+  margin: 0;
+  font-size: 1.1rem;
+}
+.radialTotal {
+  color: #93a4bd;
+}
+.radialTotal b {
+  color: #dbeafe;
+  font-size: 1.6rem;
+}
+.radialCard svg {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+.radialRing,
+.radialSpoke {
+  fill: none;
+  stroke: #3a4150;
+  stroke-width: 1;
+}
+.radialRingLabel {
+  fill: #93a4bd;
+  font-size: 11px;
+  paint-order: stroke;
+  stroke: #181b21;
+  stroke-width: 3px;
+}
+.radialShape {
+  fill: var(--radial-series);
+  fill-opacity: 0.2;
+  stroke: var(--radial-series);
+  stroke-width: 2;
+  stroke-linejoin: round;
+}
+.radialDot {
+  fill: var(--radial-series);
+  stroke: #181b21;
+  stroke-width: 2;
+}
+.radialLabel {
+  fill: #dbeafe;
+  font-size: 13px;
+}
+.radialLabel .radialRole {
+  font-weight: 700;
+}
+.radialLabel.radialEmpty {
+  fill: #93a4bd;
+}
+.radialHit {
+  fill: transparent;
+}

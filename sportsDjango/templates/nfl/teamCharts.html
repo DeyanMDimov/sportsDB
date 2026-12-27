@@ -1,0 +1,278 @@
+{% extends 'nfl/base.html'%}
+{% load static %}
+{% block teamCharts %}
+    <div class="container">
+        <ul class="nav nav-tabs" role="tablist">
+            <li class="nav-item" role="presentation">
+                <a class="nav-link" href="/fullTeamStats">Full Stats</a>
+            </li>
+            <li class="nav-item" role="presentation">
+                <a class="nav-link" href="/fullTeamStats/#rankings">Rankings</a>
+            </li>
+            <li class="nav-item" role="presentation">
+                <a class="nav-link active" href="/teamCharts" aria-current="page">Charts</a>
+            </li>
+        </ul>
+
+        <div class="tab-content border border-top-0 mb-3">
+            <form method="GET" class="p-3" id="teamChartsForm">
+                <p>Receiving yards, game by game</p>
+                <div class="row g-2">
+                    <div class="mb-1 col-auto" style="width: 120px">
+                        <div class="form-floating">
+                            <select name="season" id="season" class="form-select">
+                                {% for yr in years %}
+                                <option value="{{yr}}" {% if yr|stringformat:"i" == selectedYear %}selected{% endif %}>{{yr}}</option>
+                                {% endfor %}
+                            </select>
+                            <label for="season">Season:</label>
+                        </div>
+                    </div>
+                    <div class="mb-1 col-auto">
+                        {% include 'nfl/teamDropdown.html' %}
+                    </div>
+                    <div class="mb-1 col-auto" style="width: 160px">
+                        <div class="form-floating">
+                            <select name="startWeek" id="startWeek" class="form-select">
+                                {% for wk, label in weeks %}
+                                <option value="{{wk}}" {% if wk == startWeek %}selected{% endif %}>{{label}}</option>
+                                {% endfor %}
+                            </select>
+                            <label for="startWeek">Start week:</label>
+                        </div>
+                    </div>
+                    <div class="mb-1 col-auto" style="width: 160px">
+                        <div class="form-floating">
+                            <select name="endWeek" id="endWeek" class="form-select">
+                                {% for wk, label in weeks %}
+                                <option value="{{wk}}" {% if wk == endWeek %}selected{% endif %}>{{label}}</option>
+                                {% endfor %}
+                            </select>
+                            <label for="endWeek">End week:</label>
+                        </div>
+                    </div>
+                    <div class="mb-1 col-auto" style="width: 180px">
+                        <div class="form-floating">
+                            <select name="chartView" id="chartView" class="form-select">
+                                <option value="gained" {% if chartView == "gained" %}selected{% endif %}>Yards</option>
+                                <option value="allowed" {% if chartView == "allowed" %}selected{% endif %}>Yards allowed</option>
+                            </select>
+                            <label for="chartView">Show:</label>
+                        </div>
+                    </div>
+                </div>
+                <button type="submit" class="btn btn-success mt-2">Load!</button>
+                <span class="text-danger ms-2" id="chartTeamMissing" hidden>Pick a team first.</span>
+            </form>
+        </div>
+
+        {% if chartsActive %}
+        {% if not selectedTeam %}
+        <p class="text-muted">That team isn't stored.</p>
+        {% elif not charts %}
+        <p class="text-muted">{{ selectedTeam.abbreviation }} has no games with stats stored for {{ selectedYear }}, {{ periodLabel }}.</p>
+        {% else %}
+        <h3>{{ selectedTeam.abbreviation }} receiving yards{% if chartView == "allowed" %} allowed{% endif %} &mdash; {{ selectedYear }}, {{ periodLabel }}</h3>
+        <p class="mb-1"><b>{{ periodTotal }}</b> yards in {{ charts|length }} game{{ charts|length|pluralize }}, <b>{{ periodAverage|floatformat:1 }}</b> per game</p>
+        <p class="text-muted">
+            {% if chartView == "allowed" %}Each chart shows the opponent's receivers. {% endif %}WR1, WR2, TE1, RB1 and RB2 go by
+            receiving yards over the whole season. Every chart uses the same scale. Weeks with no chart are byes or games without stats yet.
+        </p>
+        {{ charts|json_script:"radialChartData" }}
+        <div class="radialGrid mb-4 {% if chartView == 'allowed' %}radialAllowed{% endif %}" id="radialGrid"></div>
+        <div id="radialPopup" class="matchupHoverPopup" hidden></div>
+        {% endif %}
+        {% endif %}
+    </div>
+
+    <script>
+        (function () {
+            const form = document.getElementById("teamChartsForm");
+            const chartsLoaded = {{ chartsActive|yesno:"true,false" }};
+            let teamPicked = {% if selectedTeam %}true{% else %}false{% endif %};
+            form.querySelectorAll(".team-item").forEach(function (item) {
+                item.addEventListener("click", function () { teamPicked = true; });
+            });
+            form.addEventListener("submit", function (e) {
+                document.getElementById("chartTeamMissing").hidden = teamPicked;
+                if (!teamPicked) { e.preventDefault(); }
+            });
+            // Flipping between Yards and Yards allowed redraws straight away.
+            document.getElementById("chartView").addEventListener("change", function () {
+                if (chartsLoaded) { form.requestSubmit(); }
+            });
+
+            const dataElement = document.getElementById("radialChartData");
+            if (!dataElement) { return; }
+            const charts = JSON.parse(dataElement.textContent);
+            const grid = document.getElementById("radialGrid");
+            const popup = document.getElementById("radialPopup");
+            const RADIUS = 175;
+            const ROLE_COUNT = 5;   // WR1, WR2, TE1, RB1, RB2 come first on every chart
+            const LINE_HEIGHT = 15;
+
+            // One scale for every chart, so a bigger shape always means more yards.
+            const mostYards = Math.max.apply(null, charts.flatMap(function (chart) {
+                return chart.spokes.map(function (spoke) { return spoke.yards; });
+            }));
+            const ringStep = [5, 10, 20, 25, 50, 100].find(function (step) { return mostYards / step <= 7; }) || 200;
+            const ringCount = Math.max(1, Math.ceil(mostYards / ringStep));
+            const scaleMax = ringStep * ringCount;
+
+            // The roles keep the same angles on every chart, even where the number
+            // of other receivers differs (Yards allowed); the others share the rest.
+            const mostSpokes = Math.max.apply(null, charts.map(function (chart) { return chart.spokes.length; }));
+            const roleAngle = 2 * Math.PI / mostSpokes;
+
+            function spokeAngle(index, spokeCount) {
+                if (index < ROLE_COUNT) { return index * roleAngle; }
+                const lastRole = (ROLE_COUNT - 1) * roleAngle;
+                return lastRole + (index - ROLE_COUNT + 1) * (2 * Math.PI - lastRole) / (spokeCount - ROLE_COUNT + 1);
+            }
+            function point(angle, distance) {
+                return [Math.sin(angle) * distance, -Math.cos(angle) * distance];
+            }
+            function svgElement(name, attributes, parent) {
+                const element = document.createElementNS("http://www.w3.org/2000/svg", name);
+                Object.keys(attributes).forEach(function (key) { element.setAttribute(key, attributes[key]); });
+                if (parent) { parent.appendChild(element); }
+                return element;
+            }
+            // "Ja'Marr Chase" -> "J. Chase"; the full name is in the popup.
+            function shortName(name) {
+                const parts = name.split(" ");
+                return parts.length > 1 ? parts[0].charAt(0) + ". " + parts.slice(1).join(" ") : name;
+            }
+
+            function showPopup(spoke, target) {
+                popup.textContent = "";
+                const title = document.createElement("div");
+                title.className = "matchupHoverTitle";
+                title.textContent = spoke.name;
+                popup.appendChild(title);
+                popup.appendChild(document.createTextNode(spoke.role + ": " + (spoke.note || spoke.yards + " yards")));
+                popup.hidden = false;
+                const box = target.getBoundingClientRect();
+                popup.style.left = Math.max(4, Math.min(box.left, window.innerWidth - popup.offsetWidth - 4)) + "px";
+                const below = box.bottom + 4;
+                popup.style.top = (below + popup.offsetHeight > window.innerHeight ? box.top - popup.offsetHeight - 4 : below) + "px";
+            }
+            function hidePopup() { popup.hidden = true; }
+            window.addEventListener("scroll", hidePopup, true);
+
+            // Labels near the top and bottom sit close together. Working from the
+            // sides towards the top (or bottom), push any that touch further out.
+            function separateLabels(labels) {
+                [-1, 1].forEach(function (direction) {
+                    const placed = [];
+                    labels.filter(function (label) { return (label.y < 0 ? -1 : 1) === direction; })
+                        .sort(function (a, b) { return Math.abs(a.y) - Math.abs(b.y); })
+                        .forEach(function (label) {
+                            const box = label.element.getBBox();
+                            let top = box.y;
+                            let moved = true;
+                            while (moved) {
+                                moved = false;
+                                placed.forEach(function (other) {
+                                    const touching = box.x < other.x + other.width + 6 && other.x < box.x + box.width + 6
+                                        && top < other.y + other.height && other.y < top + box.height;
+                                    if (touching) {
+                                        top = direction < 0 ? other.y - box.height - 1 : other.y + other.height + 1;
+                                        moved = true;
+                                    }
+                                });
+                            }
+                            label.element.setAttribute("transform", "translate(0 " + (top - box.y) + ")");
+                            placed.push({x: box.x, y: top, width: box.width, height: box.height});
+                        });
+                });
+            }
+
+            const drawings = [];
+            charts.forEach(function (chart) {
+                const card = document.createElement("div");
+                card.className = "radialCard";
+                const head = document.createElement("div");
+                head.className = "radialCardHead";
+                const title = document.createElement("h4");
+                title.textContent = chart.title;
+                const total = document.createElement("div");
+                total.className = "radialTotal";
+                const totalNumber = document.createElement("b");
+                totalNumber.textContent = chart.total;
+                total.append(totalNumber, " total yards");
+                head.append(title, total);
+                card.appendChild(head);
+                grid.appendChild(card);
+
+                const svg = svgElement("svg", {viewBox: "-270 -220 540 440", role: "img"}, card);
+                svg.setAttribute("aria-label", chart.title + ", " + chart.total + " receiving yards: " + chart.spokes
+                    .filter(function (spoke) { return spoke.name; })
+                    .map(function (spoke) { return spoke.role + " " + spoke.name + " " + (spoke.note || spoke.yards); }).join(", "));
+
+                for (let ring = 1; ring <= ringCount; ring++) {
+                    svgElement("circle", {r: RADIUS * ring / ringCount, class: "radialRing"}, svg);
+                }
+                const angles = chart.spokes.map(function (spoke, index) { return spokeAngle(index, chart.spokes.length); });
+                angles.forEach(function (angle) {
+                    const end = point(angle, RADIUS);
+                    svgElement("line", {x1: 0, y1: 0, x2: end[0], y2: end[1], class: "radialSpoke"}, svg);
+                });
+
+                const dots = chart.spokes.map(function (spoke, index) {
+                    return point(angles[index], RADIUS * Math.max(0, spoke.yards) / scaleMax);
+                });
+                svgElement("polygon", {points: dots.map(function (dot) { return dot.join(","); }).join(" "), class: "radialShape"}, svg);
+
+                // Yardage for each ring, between the last spoke and WR1, where the shape is usually smallest.
+                const ringLabelAngle = (angles[angles.length - 1] + 2 * Math.PI) / 2;
+                for (let ring = 1; ring <= ringCount; ring++) {
+                    const spot = point(ringLabelAngle, RADIUS * ring / ringCount);
+                    svgElement("text", {x: spot[0], y: spot[1] + 4, "text-anchor": "middle", class: "radialRingLabel"}, svg)
+                        .textContent = ringStep * ring;
+                }
+
+                const labels = [];
+                chart.spokes.forEach(function (spoke, index) {
+                    if (spoke.yards > 0) {
+                        svgElement("circle", {cx: dots[index][0], cy: dots[index][1], r: 5, class: "radialDot"}, svg);
+                    }
+                    const spot = point(angles[index], RADIUS + 12);
+                    const sideways = Math.sin(angles[index]);
+                    const anchor = Math.abs(sideways) < 0.1 ? "middle" : (sideways > 0 ? "start" : "end");
+                    // Two lines, centered on the spoke's end at the sides and clear of the ring at the top and bottom.
+                    const firstLine = spot[1] - 3 - LINE_HEIGHT / 2 + 4 - Math.cos(angles[index]) * LINE_HEIGHT * 0.8;
+                    const label = svgElement("text", {"text-anchor": anchor, class: "radialLabel" + (spoke.yards ? "" : " radialEmpty")}, svg);
+                    const roleLine = svgElement("tspan", {x: spot[0], y: firstLine, class: "radialRole"}, label);
+                    roleLine.textContent = spoke.role + "  " + (spoke.name ? (spoke.note || spoke.yards) : "–");
+                    if (spoke.name) {
+                        svgElement("tspan", {x: spot[0], y: firstLine + LINE_HEIGHT}, label).textContent = shortName(spoke.name);
+                    }
+                    labels.push({element: label, y: spot[1]});
+
+                    if (!spoke.name) { return; }
+                    const targets = [label];
+                    if (spoke.yards > 0) {
+                        targets.push(svgElement("circle", {cx: dots[index][0], cy: dots[index][1], r: 12, class: "radialHit"}, svg));
+                    }
+                    targets.forEach(function (target) {
+                        target.addEventListener("mouseenter", function () { showPopup(spoke, target); });
+                        target.addEventListener("mouseleave", hidePopup);
+                    });
+                });
+                separateLabels(labels);
+
+                drawings.push({svg: svg, bounds: svg.getBBox()});
+            });
+
+            // Fit the drawings to where the labels ended up, all to the widest one
+            // so the circles come out the same size.
+            const halfWidth = 2 + Math.max.apply(null, drawings.map(function (drawing) {
+                return Math.max(270, -drawing.bounds.x, drawing.bounds.x + drawing.bounds.width);
+            }));
+            drawings.forEach(function (drawing) {
+                drawing.svg.setAttribute("viewBox", [-halfWidth, drawing.bounds.y - 6, halfWidth * 2, drawing.bounds.height + 12].join(" "));
+            });
+        })();
+    </script>
+{% endblock %}

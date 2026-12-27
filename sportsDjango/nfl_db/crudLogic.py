@@ -2451,6 +2451,91 @@ def getTeamStatByWeek(team, seasonYear, statKey, throughWeek = None):
     return weekColumns, teamRows, teamTotalRow
 
 
+# Teams page -> Charts tab: the spokes every receiving yards radial has, as
+# (playerPosition, how many). Everyone else is just their position.
+RECEIVING_CHART_ROLES = [(2, "WR", 2), (3, "TE", 1), (4, "RB", 2)]
+
+
+def receivingChartRoles(teamRows):
+    # {role: teamRow} for WR1, WR2, TE1, RB1 and RB2, in that order. teamRows comes
+    # from getTeamStatByWeek, most season receiving yards first, so WR1 is the wide
+    # receiver with the most of them. None where a team has nobody for a role.
+    rolePlayers = {}
+    for playerPosition, positionLabel, roleCount in RECEIVING_CHART_ROLES:
+        positionRows = [teamRow for teamRow in teamRows if teamRow['player'].playerPosition == playerPosition]
+        for roleIndex in range(roleCount):
+            rolePlayers[positionLabel + str(roleIndex + 1)] = positionRows[roleIndex] if roleIndex < len(positionRows) else None
+    return rolePlayers
+
+
+def receivingChartSpoke(role, teamRow, weekIndex):
+    if teamRow == None:
+        return {'role': role, 'name': None, 'yards': 0, 'note': None}
+    weekCell = teamRow['weekCells'][weekIndex]
+    return {
+        'role': role,
+        'name': teamRow['player'].name,
+        'yards': weekCell.get('value', 0),
+        # "Out", "IR", "Not in Roster": why there are no yards, where that's known.
+        'note': weekCell.get('label'),
+    }
+
+
+def getReceivingYardsCharts(team, seasonYear, startWeek, endWeek, allowed = False):
+    # Teams page -> Charts tab: one chart per game the team has played in weeks
+    # startWeek..endWeek, each with a spoke per receiver and the game's total.
+    #
+    # allowed = False: the team's own receivers. The spokes are the same on every
+    # chart - the five roles, then everyone else with yards in the period.
+    # allowed = True: the receivers the team's defense faced. The roles are the
+    # opponent's own, followed by its other players with yards in that game.
+    #
+    # Roles go by the full season's receiving yards, so they don't change with the
+    # weeks picked.
+    lastWeek = 22
+    weekColumns, teamRows, teamTotalRow = getTeamStatByWeek(team, seasonYear, "receivingYards", lastWeek)
+    statsByAbbreviation = {team.abbreviation: (weekColumns, teamRows, teamTotalRow)}
+    teamsByAbbreviation = {nflTeamObj.abbreviation: nflTeamObj for nflTeamObj in nflTeam.objects.all()}
+
+    periodIndexes = [weekIndex for weekIndex, weekColumn in enumerate(weekColumns) if startWeek <= weekColumn['week'] <= endWeek]
+
+    if not allowed:
+        roles = receivingChartRoles(teamRows)
+        rolePlayerIds = {teamRow['player'].id for teamRow in roles.values() if teamRow != None}
+        periodYards = {teamRow['player'].id: sum(teamRow['weekCells'][weekIndex].get('value', 0) for weekIndex in periodIndexes) for teamRow in teamRows}
+        otherRows = [teamRow for teamRow in teamRows if teamRow['player'].id not in rolePlayerIds and periodYards[teamRow['player'].id] != 0]
+        otherRows.sort(key = lambda teamRow: -periodYards[teamRow['player'].id])
+
+    charts = []
+    for weekIndex in periodIndexes:
+        weekColumn = weekColumns[weekIndex]
+        chartRows, chartTotals, chartIndex = teamRows, teamTotalRow, weekIndex
+        if allowed:
+            opponent = teamsByAbbreviation.get(weekColumn['opponentAbbreviation'])
+            if opponent == None:
+                continue
+            if opponent.abbreviation not in statsByAbbreviation:
+                statsByAbbreviation[opponent.abbreviation] = getTeamStatByWeek(opponent, seasonYear, "receivingYards", lastWeek)
+            opponentColumns, chartRows, chartTotals = statsByAbbreviation[opponent.abbreviation]
+            chartIndex = [opponentColumn['week'] for opponentColumn in opponentColumns].index(weekColumn['week'])
+            roles = receivingChartRoles(chartRows)
+            rolePlayerIds = {teamRow['player'].id for teamRow in roles.values() if teamRow != None}
+            otherRows = [teamRow for teamRow in chartRows if teamRow['player'].id not in rolePlayerIds and teamRow['weekCells'][chartIndex].get('value', 0) != 0]
+            otherRows.sort(key = lambda teamRow: -teamRow['weekCells'][chartIndex]['value'])
+
+        # Nobody with a yard means the game hasn't been played or pulled yet.
+        if not any(teamRow['weekCells'][chartIndex].get('value', 0) for teamRow in chartRows):
+            continue
+        charts.append({
+            'week': weekColumn['week'],
+            'opponent': ("@ " if weekColumn['awayGame'] else "vs ") + weekColumn['opponentAbbreviation'],
+            'total': chartTotals['weekTotals'][chartIndex],
+            'spokes': [receivingChartSpoke(role, teamRow, chartIndex) for role, teamRow in roles.items()]
+                + [receivingChartSpoke(teamRow['player'].get_playerPosition_display(), teamRow, chartIndex) for teamRow in otherRows],
+        })
+    return charts
+
+
 # Matchup page -> defense tables: hovering a week of these shows the opposing
 # players behind the yards allowed. columns are (TEAM_WEEKLY_STATS key, header)
 # pairs off the same split model; players are listed most statKey first.

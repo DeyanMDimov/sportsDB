@@ -8,6 +8,7 @@ urlpatterns = [
     path('loadModel/', views.loadModel, {'target': 'showModel'}, name="showModel"),
     path('loadModelSummary/', views.loadModel, {'target': 'showSummary'}, name="modelSummary"),
     path('fullTeamStats/', views.fullTeamStats, name="fullTeamStats"),
+    path('teamCharts/', views.teamCharts, name="teamCharts"),
     path('loadYearlySummary/', views.loadModelYear, name="loadModelYear"),
     path('setStartingQuarterback/', views.setStartingQuarterback, name="setStartingQuarterback"),
     path('individualStat/', views.viewIndividualStat, name="individualStat"),

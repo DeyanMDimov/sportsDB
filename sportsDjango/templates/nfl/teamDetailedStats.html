@@ -12,6 +12,10 @@
             <li class="nav-item" role="presentation">
                 <button class="nav-link {% if rankingActive %}active{% endif %}" id="rankingsTab" data-bs-toggle="tab" data-bs-target="#rankingsPane" type="button" role="tab" aria-controls="rankingsPane" aria-selected="{% if rankingActive %}true{% else %}false{% endif %}">Rankings</button>
             </li>
+            <li class="nav-item" role="presentation">
+                {# A page of its own rather than a pane, so a link (teamCharts.html) #}
+                <a class="nav-link" href="/teamCharts">Charts</a>
+            </li>
         </ul>
 
         <div class="tab-content border border-top-0 mb-3" id="teamsTabsContent">
@@ -221,6 +225,11 @@
     <script>
         // "Select Period" is the only mode with a start/end week to pick.
         $(document).ready(function () {
+            // The Charts page links here for the Rankings tab.
+            if (window.location.hash === "#rankings") {
+                bootstrap.Tab.getOrCreateInstance(document.getElementById("rankingsTab")).show();
+            }
+
             // Category picks which stats the Stat dropdown offers, so the list
             // stays short instead of one scroll through every stat there is.
             var statGroups = JSON.parse($("#rankingStatGroupsData").text());

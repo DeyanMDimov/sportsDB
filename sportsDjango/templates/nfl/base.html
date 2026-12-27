@@ -28,7 +28,7 @@
                             <li id="menu-item-model" class="menu-item nav-item btn p-0"><a href="/loadModelSummary" data-section-paths="/loadModel /loadYearlySummary" class="nav-link p-3" role="button">Model</a></li>
                             <li id="matchup" class="menu-item nav-item btn p-0"><a href="/matchup" class="nav-link p-3" role="button">Matchup</a></li>
                             <li id="props" class="menu-item nav-item btn p-0"><a href="/props" class="nav-link p-3" role="button">Props</a></li>
-                            <li id="all-team-stats" class="menu-item nav-item btn p-0"><a href="/fullTeamStats" class="nav-link p-3" role="button">Teams</a></li>
+                            <li id="all-team-stats" class="menu-item nav-item btn p-0"><a href="/fullTeamStats" data-section-paths="/teamCharts" class="nav-link p-3" role="button">Teams</a></li>
                             <li id="player-page" class="menu-item  nav-item btn p-0"><a href="/players" class="nav-link p-3" role="button">Players</a></li>
                             <li id="tds" class="menu-item nav-item btn p-0"><a href="/touchdowns" data-section-paths="/touchdowns-mp /touchdowns-week" class="nav-link p-3" role="button">Touchdowns</a></li>
                             <li id="plays" class="menu-item  nav-item btn p-0"><a href="/plays" class="nav-link p-3" role="button">Plays</a></li>
@@ -55,6 +55,9 @@
 
             {% block teamDetailedStats %}
             {% endblock %}    
+
+            {% block teamCharts %}
+            {% endblock %}
 
             {% block individualStat %}
             {% endblock %}    
