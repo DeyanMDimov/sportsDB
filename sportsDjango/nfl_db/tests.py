@@ -1405,7 +1405,7 @@ class LineHistoryTests(TestCase):
         self.assertEqual(businessLogic.roundToHalfHour(datetime(2026, 12, 13, 23, 50, tzinfo = timezone.utc)), datetime(2026, 12, 14, 0, 0, tzinfo = timezone.utc))
 
 
-class ReceivingYardsChartTests(SimpleTestCase):
+class TeamStatChartTests(SimpleTestCase):
     # getTeamStatByWeek is stubbed: its own counting is shared with the Players page.
     def setUp(self):
         self.home = nflTeam(id = 1, abbreviation = "CIN", espnId = 4)
@@ -1421,6 +1421,8 @@ class ReceivingYardsChartTests(SimpleTestCase):
         }
         self.rushingRows = []
         self.depthCharts = {}
+        self.passers = {}
+        self.statuses = []
 
     def teamStats(self, games, players):
         weekColumns = [{'week': week, 'opponentAbbreviation': opponent, 'awayGame': away} for week, opponent, away in games]
@@ -1432,12 +1434,14 @@ class ReceivingYardsChartTests(SimpleTestCase):
         weekTotals = [sum(yards[weekIndex] or 0 for name, position, yards in players) for weekIndex in range(len(games))]
         return weekColumns, teamRows, {'weekTotals': weekTotals}
 
-    def charts(self, *args, **kwargs):
-        with mock.patch.object(crudLogic, 'getTeamStatByWeek', side_effect = lambda team, seasonYear, statKey, *rest:
-                (None, self.rushingRows, None) if statKey == "rushingYards" else self.stats[team.abbreviation]), \
+    def charts(self, *args, statKey = "receivingYards", **kwargs):
+        with mock.patch.object(crudLogic, 'getTeamStatByWeek', side_effect = lambda team, seasonYear, rowsKey, *rest:
+                (None, self.rushingRows, None) if rowsKey == "rushingYards" else self.stats[team.abbreviation]), \
+             mock.patch.object(crudLogic, 'leadPasserByWeek', side_effect = lambda team, seasonYear: self.passers.get(team.abbreviation, {})), \
+             mock.patch.object(crudLogic.playerWeekStatus.objects, 'filter', **{'return_value.order_by.return_value.values_list.return_value': self.statuses}), \
              mock.patch.object(crudLogic, 'depthChartRolePlayers', side_effect = lambda team, seasonYear: self.depthCharts.get(team.abbreviation, {})), \
              mock.patch.object(crudLogic.nflTeam.objects, 'all', return_value = [self.home, self.away]):
-            return crudLogic.getReceivingYardsCharts(self.home, 2026, *args, **kwargs)
+            return crudLogic.getTeamStatCharts(self.home, 2026, statKey, *args, **kwargs)
 
     def test_own_receivers_get_the_same_spokes_every_week(self):
         charts = self.charts(1, 3)
@@ -1456,11 +1460,12 @@ class ReceivingYardsChartTests(SimpleTestCase):
             {'player': player(id = 11, name = "Scrambler", playerPosition = 1), 'seasonTotal': 500, 'weekCells': [{'state': 'unknown'}] * 3},
             {'player': player(id = 3, name = "Lead Back", playerPosition = 4), 'seasonTotal': 5, 'weekCells': [{'state': 'unknown'}] * 3},
         ]
+        self.statuses = [(10, 1, 1), (10, 2, 4)]
         charts = self.charts(1, 2)
         for chart in charts:
             self.assertEqual([(spoke['role'], spoke['name']) for spoke in chart['spokes'][3:5]], [("RB1", "Workhorse"), ("RB2", "Lead Back")])
         # His rushing yards don't leak into the chart.
-        self.assertEqual([(chart['spokes'][3]['yards'], chart['spokes'][3]['note']) for chart in charts], [(0, None), (0, "Out")])
+        self.assertEqual([(chart['spokes'][3]['value'], chart['spokes'][3]['note']) for chart in charts], [(0, None), (0, "Out")])
 
     def test_each_game_uses_its_own_depth_chart(self):
         playersByName = {teamRow['player'].name: teamRow['player'] for teamRow in self.stats["CIN"][1]}
@@ -1472,7 +1477,18 @@ class ReceivingYardsChartTests(SimpleTestCase):
             [("WR1", "Top Wideout"), ("WR2", "Second Wideout"), ("TE1", None), ("RB1", "Lead Back"), ("RB2", None), ("WR", "Third Wideout")]])
         self.assertEqual([chart['hasDepthChart'] for chart in charts], [True, False])
         for chart in charts:
-            self.assertEqual(sum(spoke['yards'] for spoke in chart['spokes']), chart['total'])
+            self.assertEqual(sum(spoke['value'] for spoke in chart['spokes']), chart['total'])
+
+    def test_rushing_shows_the_backs_and_the_quarterback_first(self):
+        playersByName = {teamRow['player'].name: teamRow['player'] for teamRow in self.stats["CIN"][1]}
+        self.depthCharts["CIN"] = {week: {"WR1": playersByName["Top Wideout"], "RB1": playersByName["Lead Back"]} for week in (1, 2, 3)}
+        self.passers["CIN"] = {1: player(id = 20, name = "Pocket Passer", playerPosition = 1)}
+        charts = self.charts(1, 2, statKey = "rushingAttempts")
+        self.assertEqual([[(spoke['role'], spoke['name'], spoke['value']) for spoke in chart['spokes']] for chart in charts], [
+            [("RB1", "Lead Back", 10), ("RB2", None, 0), ("QB1", "Pocket Passer", 0),
+                ("WR1", "Top Wideout", 100), ("WR", "Second Wideout", 50)],
+            [("RB1", "Lead Back", 0), ("RB2", None, 0), ("QB1", None, 0),
+                ("WR", "Second Wideout", 40), ("WR", "Third Wideout", 30), ("WR1", "Top Wideout", 20)]])
 
     def test_players_without_yards_in_the_period_are_left_off(self):
         self.assertNotIn("Third Wideout", [spoke['name'] for spoke in self.charts(1, 1)[0]['spokes']])
@@ -1480,8 +1496,8 @@ class ReceivingYardsChartTests(SimpleTestCase):
     def test_allowed_shows_the_opponents_receivers(self):
         charts = self.charts(1, 2, allowed = True)
         self.assertEqual([chart['total'] for chart in charts], [80, 75])
-        self.assertEqual([(spoke['role'], spoke['yards']) for spoke in charts[0]['spokes'] if spoke['name']], [("TE1", 80)])
-        self.assertEqual([(spoke['role'], spoke['yards']) for spoke in charts[1]['spokes'] if spoke['name']], [("TE1", 70), ("O-Line", 5)])
+        self.assertEqual([(spoke['role'], spoke['value']) for spoke in charts[0]['spokes'] if spoke['name']], [("TE1", 80)])
+        self.assertEqual([(spoke['role'], spoke['value']) for spoke in charts[1]['spokes'] if spoke['name']], [("TE1", 70), ("O-Line", 5)])
 
 
 from nfl_db import depthCharts
@@ -1530,6 +1546,17 @@ class DepthChartTests(TestCase):
     def test_players_with_no_catches_still_get_a_row(self):
         self.pull([self.row("2025-09-21T07:00:00Z", "101", "1")])
         playerWeekStatus.objects.create(player = self.star, team = self.home, weekOfSeason = 3, yearOfSeason = 2025, playerStatus = 4)
-        rolesByWeek, depthChartWeeks = crudLogic.receivingChartRolesByWeek(self.home, 2025, [{'week': 3}], [], 22)
-        self.assertEqual(crudLogic.receivingChartSpoke("WR1", rolesByWeek[3]["WR1"], 0), {'role': "WR1", 'name': "Star", 'yards': 0, 'note': "Out"})
-        self.assertEqual(depthChartWeeks, {3})
+        rolePlayer = crudLogic.depthChartRolePlayers(self.home, 2025)[3]["WR1"]
+        emptyRows = crudLogic.emptyChartRows(self.home, 2025, [3], [rolePlayer])
+        self.assertEqual(crudLogic.teamChartSpoke("WR1", emptyRows[self.star.id], 0), {'role': "WR1", 'name': "Star", 'value': 0, 'note': "Out"})
+
+    def test_lead_passer_is_the_quarterback_with_the_most_throws(self):
+        player.objects.update(playerPosition = 1)
+        drive = driveOfPlay.objects.create(nflMatch = self.match, teamOnOffense = self.home, reachedRedZone = False)
+        for sequenceNumber, passer in enumerate([self.star, self.star, self.backup]):
+            play = playByPlay.objects.create(nflMatch = self.match, teamOnOffense = self.home, driveOfPlay = drive, playType = 2,
+                sequenceNumber = sequenceNumber, turnover = False, penaltyOnPlay = False, scoringPlay = False)
+            # A re-pulled game's repeat rows count once.
+            for copy in range(3 if passer == self.backup else 1):
+                passerStatSplit.objects.create(play = play, player = passer)
+        self.assertEqual(crudLogic.leadPasserByWeek(self.home, 2025), {3: self.star})

@@ -1288,7 +1288,7 @@ def fullTeamStats(request):
         return render(request, 'nfl/teamDetailedStats.html', {"teams": nflTeam.objects.all().order_by('abbreviation'), 'years': yearsOnPage, 'statOptionGroups': statOptionGroups, 'rankingWeekOptions': list(range(1, 19)), 'rankingStartWeek': 1, 'rankingEndWeek': 18})
 
 def teamCharts(request):
-    # Teams -> Charts: a radial chart of receiving yards for each game in the
+    # Teams -> Charts: a radial chart of the chosen stat for each game in the
     # chosen weeks, either the team's own or what its defense allowed.
     yearsOnPage = yearsOnPage_Helper()
     weeksOnPage = weeksOnPage_Helper()
@@ -1298,6 +1298,7 @@ def teamCharts(request):
         'teams': nflTeam.objects.all().order_by('abbreviation'),
         'years': yearsOnPage, 'weeks': weeksOnPage,
         'selectedYear': str(yearsOnPage[0]), 'startWeek': 1, 'endWeek': 18, 'chartView': 'gained',
+        'chartStats': [(statKey, chartStat["label"]) for statKey, chartStat in crudLogic.TEAM_CHART_STATS.items()], 'chartStat': 'receivingYards',
     }
     if 'teamName' not in inputReq:
         return render(request, 'nfl/teamCharts.html', pageDictionary)
@@ -1310,14 +1311,21 @@ def teamCharts(request):
     if endWeek < startWeek:
         startWeek, endWeek = endWeek, startWeek
     chartView = 'allowed' if inputReq.get('chartView') == 'allowed' else 'gained'
+    chartStat = inputReq.get('chartStat')
+    if chartStat not in crudLogic.TEAM_CHART_STATS:
+        chartStat = 'receivingYards'
+    statDetails = crudLogic.TEAM_CHART_STATS[chartStat]
     selectedTeam = nflTeam.objects.filter(abbreviation = inputReq['teamName'].strip()).first()
     pageDictionary.update({
+        'chartStat': chartStat, 'statLabel': statDetails["label"], 'statUnit': statDetails["unit"][1],
+        'rushingChart': statDetails["roles"] == crudLogic.TEAM_CHART_RUSHING_ROLES,
+        'chartSettings': {'label': statDetails["label"].lower(), 'unit': statDetails["unit"], 'roleCount': len(statDetails["roles"])},
         'chartsActive': True, 'selectedYear': selectedYear, 'selectedTeam': selectedTeam,
         'startWeek': startWeek, 'endWeek': endWeek, 'chartView': chartView,
         'periodLabel': weekLabels[startWeek] if startWeek == endWeek else f"{weekLabels[startWeek]} to {weekLabels[endWeek]}",
     })
     if selectedTeam != None:
-        charts = crudLogic.getReceivingYardsCharts(selectedTeam, selectedYear, startWeek, endWeek, allowed = chartView == 'allowed')
+        charts = crudLogic.getTeamStatCharts(selectedTeam, selectedYear, chartStat, startWeek, endWeek, allowed = chartView == 'allowed')
         for chart in charts:
             chart['title'] = weekLabels[chart['week']] + " " + chart['opponent']
         pageDictionary['charts'] = charts
