@@ -1321,6 +1321,8 @@ def teamCharts(request):
         for chart in charts:
             chart['title'] = weekLabels[chart['week']] + " " + chart['opponent']
         pageDictionary['charts'] = charts
+        pageDictionary['depthChartGames'] = sum(chart['hasDepthChart'] for chart in charts)
+        pageDictionary['yardageWeeks'] = ", ".join(weekLabels[chart['week']] for chart in charts if not chart['hasDepthChart'])
         pageDictionary['periodTotal'] = sum(chart['total'] for chart in charts)
         pageDictionary['periodAverage'] = pageDictionary['periodTotal'] / len(charts) if charts else None
     return render(request, 'nfl/teamCharts.html', pageDictionary)

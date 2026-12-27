@@ -476,6 +476,22 @@ class playerMatchUsage(models.Model):
             models.UniqueConstraint(fields = ['player', 'nflMatch'], name = 'unique_player_match_usage')
         ]
 
+class matchDepthChartEntry(models.Model):
+    # One line of a team's ESPN depth chart as it stood just before a match (see
+    # depthCharts.py): receivers and backs only. rank 1 at WR is WR1, 2 is WR2.
+    nflMatch    = models.ForeignKey(nflMatch, on_delete = models.CASCADE)
+    team        = models.ForeignKey(nflTeam, on_delete = models.CASCADE)
+    player      = models.ForeignKey(player, on_delete = models.CASCADE)
+    position    = models.CharField(max_length = 4)
+    rank        = models.PositiveSmallIntegerField()
+    # When the chart was saved; the last one before kickoff.
+    chartTime   = models.DateTimeField()
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields = ['nflMatch', 'team', 'position', 'rank'], name = 'unique_match_depth_chart_spot')
+        ]
+
 class playerWeekStatus(models.Model):
     player = models.ForeignKey(player, on_delete = models.CASCADE)
     team = models.ForeignKey(nflTeam, on_delete = models.CASCADE, null = True, blank = True)

@@ -75,8 +75,12 @@
         <h3>{{ selectedTeam.abbreviation }} receiving yards{% if chartView == "allowed" %} allowed{% endif %} &mdash; {{ selectedYear }}, {{ periodLabel }}</h3>
         <p class="mb-1"><b>{{ periodTotal }}</b> yards in {{ charts|length }} game{{ charts|length|pluralize }}, <b>{{ periodAverage|floatformat:1 }}</b> per game</p>
         <p class="text-muted">
-            {% if chartView == "allowed" %}Each chart shows the opponent's receivers. {% endif %}WR1, WR2 and TE1 go by receiving yards over the whole
-            season, RB1 and RB2 by rushing and receiving yards together. Each chart is scaled to its top receiver, so compare games by the numbers, not the size of the shape. Weeks with no chart are byes or games without stats yet.
+            {% if chartView == "allowed" %}Each chart shows the opponent's receivers. {% endif %}{% if depthChartGames %}WR1, WR2, TE1, RB1 and RB2 come from ESPN's depth chart
+            just before each game, so they can change from week to week.
+            {% if yardageWeeks %}No depth chart is stored for {{ yardageWeeks }}, so there they go by the season's yards.{% endif %}
+            {% else %}No depth charts are stored for these games, so WR1, WR2 and TE1 go by receiving yards over the whole season, RB1
+            and RB2 by rushing and receiving yards together.{% endif %}
+            Each chart is scaled to its top receiver, so compare games by the numbers, not the size of the shape. Weeks with no chart are byes or games without stats yet.
         </p>
         {{ charts|json_script:"radialChartData" }}
         <div class="radialGrid mb-4 {% if chartView == 'allowed' %}radialAllowed{% endif %}" id="radialGrid"></div>
